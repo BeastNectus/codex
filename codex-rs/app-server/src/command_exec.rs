@@ -22,9 +22,11 @@ use codex_core::config::StartedNetworkProxy;
 use codex_core::exec::DEFAULT_EXEC_COMMAND_TIMEOUT_MS;
 use codex_core::exec::ExecExpiration;
 use codex_core::exec::IO_DRAIN_TIMEOUT_MS;
+use codex_core::path_utils;
 use codex_core::sandboxing::ExecRequest;
 use codex_protocol::exec_output::bytes_to_string_smart;
 use codex_sandboxing::SandboxType;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
 use codex_utils_pty::SpawnedProcess;
@@ -237,6 +239,7 @@ impl CommandExecManager {
             arg0,
             ..
         } = exec_request;
+        let cwd = normalize_command_exec_cwd(cwd);
 
         let stream_stdin = tty || stream_stdin;
         let stream_stdout_stderr = tty || stream_stdout_stderr;
@@ -705,6 +708,12 @@ fn internal_error(message: String) -> JSONRPCErrorError {
     }
 }
 
+fn normalize_command_exec_cwd(cwd: AbsolutePathBuf) -> AbsolutePathBuf {
+    let original = cwd.clone();
+    let normalized = path_utils::normalize_for_native_workdir(cwd.into_path_buf());
+    AbsolutePathBuf::relative_to_current_dir(normalized).unwrap_or(original)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1019,5 +1028,19 @@ mod tests {
 
         assert_eq!(err.code, INVALID_REQUEST_ERROR_CODE);
         assert_eq!(err.message, "command/exec \"proc-13\" is no longer running");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn normalize_command_exec_cwd_simplifies_windows_verbatim_paths() {
+        let cwd = AbsolutePathBuf::from_absolute_path(r"\\?\C:\Users\alice\project")
+            .expect("verbatim path should be absolute");
+
+        let normalized = normalize_command_exec_cwd(cwd);
+
+        assert_eq!(
+            normalized.as_path(),
+            std::path::Path::new(r"C:\Users\alice\project")
+        );
     }
 }
